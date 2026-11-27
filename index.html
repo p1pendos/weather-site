@@ -1,0 +1,1337 @@
+
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#080e1d">
+<title>ATMOS — Погода</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<meta http-equiv="Content-Security-Policy" content="
+default-src 'self';
+script-src 'self' 'unsafe-inline' https://unpkg.com;
+style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com;
+font-src 'self' https://fonts.gstatic.com https://unpkg.com;
+connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com;
+img-src 'self' data: blob: https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://unpkg.com;
+object-src 'none';
+base-uri 'self';
+form-action 'self';
+upgrade-insecure-requests;
+">
+
+<style>
+:root {
+    --bg: #080e1d;
+    --panel: rgba(19, 31, 56, .76);
+    --panel-hover: rgba(29, 46, 78, .88);
+    --border: rgba(155, 190, 255, .13);
+    --text: #f3f7ff;
+    --muted: #91a5c8;
+    --blue: #70b7ff;
+    --purple: #a68aff;
+    --shadow: 0 20px 60px rgba(0,0,0,.24);
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html {
+    scroll-behavior: smooth;
+}
+
+body {
+    min-height: 100vh;
+    overflow-x: hidden;
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    background:
+        radial-gradient(ellipse at 10% 5%, rgba(37,103,190,.25), transparent 38%),
+        radial-gradient(ellipse at 90% 30%, rgba(113,69,196,.18), transparent 35%),
+        linear-gradient(145deg, #080e1d, #101b32 55%, #080e1d);
+    background-attachment: fixed;
+}
+
+body::before,
+body::after {
+    content: "";
+    position: fixed;
+    width: 420px;
+    height: 420px;
+    border-radius: 50%;
+    filter: blur(120px);
+    pointer-events: none;
+    z-index: 0;
+    opacity: .2;
+}
+
+body::before {
+    background: #287cff;
+    top: -190px;
+    left: -150px;
+    animation: glow 15s ease-in-out infinite alternate;
+}
+
+body::after {
+    background: #8957ff;
+    right: -180px;
+    bottom: -180px;
+    animation: glow 18s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes glow {
+    to { transform: translate(100px, 100px) scale(1.35); }
+}
+
+#weatherEffects {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .6s;
+}
+
+#weatherEffects.rain {
+    opacity: .24;
+    background-image: repeating-linear-gradient(
+        110deg,
+        transparent 0 25px,
+        rgba(160,205,255,.5) 26px 27px,
+        transparent 28px 45px
+    );
+    background-size: 80px 100px;
+    animation: rain  .6s linear infinite;
+}
+
+#weatherEffects.snow {
+    opacity: .5;
+    background-image:
+        radial-gradient(white 2px, transparent 3px),
+        radial-gradient(rgba(255,255,255,.8) 2px, transparent 3px);
+    background-size: 90px 90px, 130px 130px;
+    animation: snow 10s linear infinite;
+}
+
+@keyframes rain {
+    to { background-position: -30px 200px; }
+}
+
+@keyframes snow {
+    to { background-position: 80px 300px, -50px 350px; }
+}
+
+.container {
+    position: relative;
+    z-index: 1;
+    max-width: 1240px;
+    padding: 32px 26px;
+    margin: auto;
+}
+
+/* HEADER */
+
+header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 25px;
+    margin-bottom: 38px;
+}
+
+.logo {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-size: 27px;
+    font-weight: 800;
+    letter-spacing: 2px;
+}
+
+.logo-mark {
+    display: grid;
+    place-items: center;
+    width: 43px;
+    height: 43px;
+    border-radius: 14px;
+    color: white;
+    background: linear-gradient(135deg, #4a9cff, #916bff);
+    box-shadow: 0 7px 28px rgba(90,139,255,.3);
+    font-size: 23px;
+}
+
+.logo span {
+    color: var(--blue);
+}
+
+.header-label {
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 2px;
+    margin-top: 3px;
+}
+
+.search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: min(390px, 100%);
+    padding: 7px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: rgba(255,255,255,.055);
+    backdrop-filter: blur(18px);
+    transition: .3s;
+}
+
+.search:focus-within {
+    border-color: rgba(112,183,255,.6);
+    box-shadow: 0 0 0 4px rgba(112,183,255,.08);
+}
+
+.search input {
+    width: 100%;
+    min-width: 0;
+    padding: 11px;
+    border: 0;
+    outline: 0;
+    color: white;
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+}
+
+.search input::placeholder {
+    color: #8195b8;
+}
+
+.search button {
+    flex-shrink: 0;
+    padding: 12px 19px;
+    border: 0;
+    border-radius: 11px;
+    color: #071326;
+    background: linear-gradient(135deg, #83c4ff, #a5a0ff);
+    font-weight: 800;
+    cursor: pointer;
+    transition: .25s;
+}
+
+.search button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 7px 20px rgba(112,183,255,.25);
+}
+
+.search button:active {
+    transform: scale(.96);
+}
+
+.search button:disabled {
+    opacity: .6;
+    cursor: wait;
+}
+
+#message {
+    min-height: 23px;
+    margin: -17px 0 12px;
+    color: #ffb6bd;
+    font-size: 13px;
+}
+
+/* CARDS */
+
+.card {
+    position: relative;
+    overflow: hidden;
+    padding: 25px;
+    border: 1px solid var(--border);
+    border-radius: 23px;
+    background: var(--panel);
+    backdrop-filter: blur(20px);
+    box-shadow: var(--shadow);
+    transition: background .3s, border-color .3s, transform .3s;
+    animation: appear .7s ease both;
+}
+
+.card:hover {
+    background: var(--panel-hover);
+    border-color: rgba(130,180,255,.25);
+    transform: translateY(-3px);
+}
+
+@keyframes appear {
+    from { opacity: 0; transform: translateY(18px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.hero {
+    display: grid;
+    grid-template-columns: 1.45fr .85fr;
+    gap: 19px;
+}
+
+.main-card {
+    min-height: 330px;
+    background:
+        radial-gradient(ellipse at 85% 20%, rgba(86,139,255,.22), transparent 45%),
+        linear-gradient(135deg, rgba(28,53,91,.9), rgba(17,29,53,.85));
+}
+
+.main-card::after {
+    content: "";
+    position: absolute;
+    width: 240px;
+    height: 240px;
+    border: 1px solid rgba(255,255,255,.06);
+    border-radius: 50%;
+    right: -100px;
+    bottom: -130px;
+    box-shadow: 0 0 0 30px rgba(255,255,255,.018),
+                0 0 0 60px rgba(255,255,255,.012);
+    pointer-events: none;
+}
+
+.location {
+    color: #b6c9e8;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.weather-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 15px;
+    margin-top: 35px;
+}
+
+.temperature {
+    font-size: clamp(75px, 10vw, 112px);
+    font-weight: 600;
+    letter-spacing: -8px;
+    line-height: 1;
+}
+
+.description {
+    margin-top: 12px;
+    color: #d0e0fa;
+    font-size: 19px;
+    font-weight: 500;
+}
+
+.feels {
+    margin-top: 23px;
+    color: #9fb6da;
+    font-size: 13px;
+}
+
+.weather-icon {
+    position: relative;
+    z-index: 1;
+    font-size: clamp(75px, 10vw, 115px);
+    filter: drop-shadow(0 10px 24px rgba(255,255,255,.16));
+    animation: float 4s ease-in-out infinite;
+}
+
+@keyframes float {
+    0%,100% { transform: translateY(0); }
+    50% { transform: translateY(-13px); }
+}
+
+.weather-icon.sun {
+    animation: sunGlow 3s ease-in-out infinite;
+}
+
+.weather-icon.cloud {
+    animation: cloudMove 4s ease-in-out infinite;
+}
+
+.weather-icon.rain {
+    animation: rainMove 1.5s ease-in-out infinite;
+}
+
+.weather-icon.snow {
+    animation: snowMove 4s ease-in-out infinite;
+}
+
+.weather-icon.storm {
+    animation: stormFlash 2s ease-in-out infinite;
+}
+
+@keyframes sunGlow {
+    50% { transform: rotate(12deg) scale(1.1); filter: drop-shadow(0 0 30px #ffd76b); }
+}
+
+@keyframes cloudMove {
+    50% { transform: translateX(12px); }
+}
+
+@keyframes rainMove {
+    50% { transform: translateY(8px); }
+}
+
+@keyframes snowMove {
+    50% { transform: translateY(-8px) rotate(15deg); }
+}
+
+@keyframes stormFlash {
+    0%,90%,100% { filter: brightness(1); }
+    93% { filter: brightness(2.5); }
+}
+
+/* DETAILS */
+
+.side-title {
+    margin-bottom: 25px;
+    font-size: 17px;
+}
+
+.details {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 27px 18px;
+}
+
+.detail {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.detail-icon {
+    font-size: 21px;
+}
+
+.detail-label {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.detail-value {
+    font-size: 21px;
+    font-weight: 700;
+}
+
+/* SECTIONS */
+
+.section {
+    margin-top: 39px;
+}
+
+.section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.section h2 {
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: -.5px;
+}
+
+.muted {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.hourly {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 12px;
+}
+
+.hour {
+    padding: 19px 8px;
+    text-align: center;
+}
+
+.hour-time {
+    color: #a8bbda;
+    font-size: 12px;
+}
+
+.hour-icon {
+    display: inline-block;
+    margin: 17px 0;
+    font-size: 27px;
+    animation: iconFloat 3s ease-in-out infinite;
+}
+
+.hour-temp {
+    font-size: 19px;
+    font-weight: 700;
+}
+
+.hour-rain {
+    margin-top: 10px;
+    color: #83b9ff;
+    font-size: 11px;
+}
+
+@keyframes iconFloat {
+    50% { transform: translateY(-5px); }
+}
+
+/* FORECAST */
+
+.forecast {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.day {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr 1fr;
+    align-items: center;
+    padding: 17px 22px;
+    text-align: center;
+}
+
+.day-name {
+    text-align: left;
+    font-size: 14px;
+    font-weight: 600;
+    text-transform: capitalize;
+}
+
+.day-icon {
+    display: inline-block;
+    font-size: 25px;
+    animation: iconFloat 3s ease-in-out infinite;
+}
+
+.day-description {
+    color: #a8bbda;
+    font-size: 12px;
+}
+
+.day-temp {
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.day-temp span {
+    margin-left: 10px;
+    color: #8498ba;
+}
+
+/* MAP */
+
+.map-card {
+    padding: 12px;
+}
+
+.map-info {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px 17px;
+}
+
+.map-info p {
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.map-status {
+    padding: 7px 11px;
+    border: 1px solid rgba(100,190,255,.2);
+    border-radius: 20px;
+    color: #91caff;
+    background: rgba(80,150,255,.1);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+#weatherMap {
+    width: 100%;
+    height: 440px;
+    border-radius: 16px;
+    background: #14213a;
+    z-index: 1;
+}
+
+.map-hint {
+    padding: 13px 10px 5px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+/* MAP STYLE */
+
+.leaflet-container {
+    font-family: 'Inter', sans-serif;
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+    color: white;
+    background: #172640;
+}
+
+.leaflet-popup-content {
+    line-height: 1.7;
+}
+
+.leaflet-control-zoom a {
+    color: #15243b !important;
+}
+
+.map-marker {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border: 2px solid rgba(255,255,255,.8);
+    border-radius: 50%;
+    color: white;
+    background: linear-gradient(135deg, #4e9fff, #886bff);
+    box-shadow: 0 5px 20px rgba(64,130,255,.5);
+    font-size: 13px;
+    font-weight: 800;
+}
+
+/* FOOTER */
+
+footer {
+    margin-top: 45px;
+    padding: 25px 10px;
+    border-top: 1px solid var(--border);
+    color: #788eaf;
+    font-size: 12px;
+    line-height: 2.2;
+    text-align: center;
+}
+
+footer a {
+    margin: 0 8px;
+    color: #a9caff;
+    text-decoration: none;
+    transition: .2s;
+}
+
+footer a:hover {
+    color: white;
+}
+
+/* RESPONSIVE */
+
+@media(max-width: 850px) {
+    .hero {
+        grid-template-columns: 1fr;
+    }
+
+    .hourly {
+        grid-template-columns: repeat(4, 1fr);
+    }
+
+    header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .search {
+        width: 100%;
+    }
+}
+
+@media(max-width: 520px) {
+    .container {
+        padding: 22px 14px;
+    }
+
+    .card {
+        padding: 20px;
+        border-radius: 19px;
+    }
+
+    .main-card {
+        min-height: 290px;
+    }
+
+    .temperature {
+        font-size: 76px;
+        letter-spacing: -5px;
+    }
+
+    .weather-icon {
+        font-size: 75px;
+    }
+
+    .description {
+        font-size: 16px;
+    }
+
+    .hourly {
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+    }
+
+    .hour {
+        padding: 15px 4px;
+    }
+
+    .day {
+        padding: 15px 10px;
+        grid-template-columns: 1fr .6fr 1fr 1fr;
+    }
+
+    .day-description {
+        display: none;
+    }
+
+    .day-name {
+        font-size: 12px;
+    }
+
+    .day-temp {
+        font-size: 14px;
+    }
+
+    .day-temp span {
+        margin-left: 5px;
+    }
+
+    #weatherMap {
+        height: 350px;
+    }
+
+    .section h2 {
+        font-size: 18px;
+    }
+
+    .muted {
+        font-size: 10px;
+    }
+}
+
+@media(prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: .01ms !important;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<div id="weatherEffects"></div>
+
+<div class="container">
+
+<header>
+    <div>
+        <div class="logo">
+            <div class="logo-mark">☁</div>
+            <div>ATM<span>OS</span></div>
+        </div>
+        <div class="header-label">WEATHER EXPERIENCE</div>
+    </div>
+
+    <div class="search">
+        <input
+            id="cityInput"
+            type="text"
+            placeholder="Найти город..."
+            maxlength="100"
+            autocomplete="off"
+            aria-label="Название города"
+        >
+        <button id="searchButton" type="button">Найти</button>
+    </div>
+</header>
+
+<div id="message" role="status" aria-live="polite"></div>
+
+<main>
+
+<div class="hero">
+
+    <section class="card main-card">
+        <div class="location" id="location">Загружаем погоду...</div>
+
+        <div class="weather-top">
+            <div>
+                <div class="temperature" id="temperature">--°</div>
+                <div class="description" id="description">Получаем данные</div>
+            </div>
+
+            <div class="weather-icon" id="weatherIcon">🌤️</div>
+        </div>
+
+        <div class="feels" id="feels">Ощущается как --°</div>
+    </section>
+
+    <section class="card">
+        <h3 class="side-title">Показатели погоды</h3>
+
+        <div class="details">
+
+            <div class="detail">
+                <div class="detail-icon">💧</div>
+                <div class="detail-label">Влажность</div>
+                <div class="detail-value" id="humidity">--%</div>
+            </div>
+
+            <div class="detail">
+                <div class="detail-icon">💨</div>
+                <div class="detail-label">Ветер</div>
+                <div class="detail-value" id="wind">-- км/ч</div>
+            </div>
+
+            <div class="detail">
+                <div class="detail-icon">🌡️</div>
+                <div class="detail-label">Давление</div>
+                <div class="detail-value" id="pressure">-- гПа</div>
+            </div>
+
+            <div class="detail">
+                <div class="detail-icon">🌧️</div>
+                <div class="detail-label">Осадки</div>
+                <div class="detail-value" id="precipitation">-- мм</div>
+            </div>
+
+        </div>
+    </section>
+
+</div>
+
+<section class="section">
+    <div class="section-header">
+        <h2>Почасовой прогноз</h2>
+        <span class="muted">Ближайшие часы</span>
+    </div>
+
+    <div class="hourly" id="hourly"></div>
+</section>
+
+<section class="section">
+    <div class="section-header">
+        <h2>Прогноз на 7 дней</h2>
+        <span class="muted">Прогноз на неделю</span>
+    </div>
+
+    <div class="forecast" id="forecast"></div>
+</section>
+
+<!-- WEATHER MAP -->
+
+<section class="section" id="mapSection">
+    <div class="section-header">
+        <div>
+            <h2>Карта погоды</h2>
+            <div class="muted" style="margin-top:6px">
+                Выбери точку на карте, чтобы узнать погоду
+            </div>
+        </div>
+        <span class="map-status">INTERACTIVE MAP</span>
+    </div>
+
+    <div class="card map-card">
+        <div class="map-info">
+            <div>
+                <strong>Исследуй погоду</strong>
+                <p id="mapLocation">Текущий выбранный город</p>
+            </div>
+            <span class="map-status">OPENSTREETMAP</span>
+        </div>
+
+        <div id="weatherMap" aria-label="Интерактивная карта погоды"></div>
+
+        <div class="map-hint">
+            Нажми на любую точку карты, чтобы посмотреть погоду в этом месте.
+        </div>
+    </div>
+</section>
+
+</main>
+
+<footer>
+    <p>ATMOS WEATHER © 2026</p>
+
+    <p>
+        <a href="privacy.html">Конфиденциальность</a> |
+        <a href="terms.html">Условия использования</a> |
+        <a href="cookies.html">Cookie</a>
+    </p>
+
+    <p>Погодные данные: Open-Meteo · Карта: OpenStreetMap</p>
+    <p>Прогноз носит информационный характер.</p>
+</footer>
+
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+"use strict";
+
+const weatherTypes = {
+    0: ["Ясно", "☀️"],
+    1: ["Преимущественно ясно", "🌤️"],
+    2: ["Переменная облачность", "⛅"],
+    3: ["Пасмурно", "☁️"],
+    45: ["Туман", "🌫️"],
+    48: ["Изморозь", "🌫️"],
+    51: ["Лёгкая морось", "🌦️"],
+    53: ["Морось", "🌦️"],
+    55: ["Сильная морось", "🌧️"],
+    61: ["Небольшой дождь", "🌦️"],
+    63: ["Дождь", "🌧️"],
+    65: ["Сильный дождь", "🌧️"],
+    71: ["Небольшой снег", "🌨️"],
+    73: ["Снег", "❄️"],
+    75: ["Сильный снег", "❄️"],
+    77: ["Снежные зёрна", "🌨️"],
+    80: ["Ливень", "🌧️"],
+    81: ["Сильный ливень", "🌧️"],
+    82: ["Очень сильный ливень", "⛈️"],
+    85: ["Снегопад", "🌨️"],
+    86: ["Сильный снегопад", "❄️"],
+    95: ["Гроза", "⛈️"],
+    96: ["Гроза с градом", "⛈️"],
+    99: ["Сильная гроза", "⛈️"]
+};
+
+function getWeather(code) {
+    return weatherTypes[code] || ["Неизвестно", "🌤️"];
+}
+
+function showTemp(temp) {
+    return Math.round(temp) + "°";
+}
+
+function getDay(date) {
+    return new Date(date + "T12:00:00").toLocaleDateString("ru-RU", {
+        weekday: "long"
+    });
+}
+
+const cityInput = document.getElementById("cityInput");
+const searchButton = document.getElementById("searchButton");
+
+let weatherMap = null;
+let weatherMarker = null;
+let currentRequest = 0;
+
+/* MAP */
+
+function initializeMap() {
+    if (typeof L === "undefined") {
+        document.getElementById("mapLocation").textContent =
+            "Не удалось загрузить карту. Проверьте подключение к интернету.";
+        return;
+    }
+
+    weatherMap = L.map("weatherMap", {
+        zoomControl: true,
+        scrollWheelZoom: true
+    }).setView([55.7558, 37.6173], 5);
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'
+    }).addTo(weatherMap);
+
+    weatherMap.on("click", async function(event) {
+        const place = {
+            name: "Выбранная точка",
+            country: "",
+            latitude: event.latlng.lat,
+            longitude: event.latlng.lng
+        };
+
+        await loadWeather(place, true);
+    });
+
+    updateMapMarker(55.7558, 37.6173, "--°", "Москва");
+
+    setTimeout(() => {
+        weatherMap.invalidateSize();
+    }, 300);
+}
+
+function updateMapMarker(latitude, longitude, temperature, title) {
+    if (!weatherMap) return;
+
+    const markerIcon = L.divIcon({
+        className: "",
+        html: '<div class="map-marker">' + temperature + '</div>',
+        iconSize: [48, 48],
+        iconAnchor: [24, 24]
+    });
+
+    if (weatherMarker) {
+        weatherMarker.setLatLng([latitude, longitude]);
+        weatherMarker.setIcon(markerIcon);
+    } else {
+        weatherMarker = L.marker([latitude, longitude], {
+            icon: markerIcon
+        }).addTo(weatherMap);
+    }
+
+    const popup = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = title;
+
+    const temp = document.createElement("div");
+    temp.textContent = "Температура: " + temperature;
+
+    popup.append(name, temp);
+    weatherMarker.bindPopup(popup);
+
+    document.getElementById("mapLocation").textContent =
+        title + " · " + temperature;
+}
+
+/* CITY SEARCH */
+
+async function searchWeather() {
+    const city = cityInput.value.trim();
+
+    if (!city) {
+        showMessage("Введите название города.");
+        return;
+    }
+
+    const requestId = ++currentRequest;
+
+    try {
+        setLoading(true);
+        showMessage("Ищем город...");
+
+        const geoUrl = new URL(
+            "https://geocoding-api.open-meteo.com/v1/search"
+        );
+
+        geoUrl.search = new URLSearchParams({
+            name: city,
+            count: "1",
+            language: "ru",
+            format: "json"
+        });
+
+        const geoResponse = await fetch(geoUrl);
+
+        if (!geoResponse.ok) {
+            throw new Error("Ошибка поиска города");
+        }
+
+        const geoData = await geoResponse.json();
+
+        if (requestId !== currentRequest) return;
+
+        if (!geoData.results || !geoData.results.length) {
+            showMessage("Город не найден. Попробуйте другое название.");
+            return;
+        }
+
+        await loadWeather(geoData.results[0]);
+
+    } catch (error) {
+        console.error(error);
+        showMessage("Не удалось загрузить данные. Проверьте интернет.");
+    } finally {
+        if (requestId === currentRequest) {
+            setLoading(false);
+        }
+    }
+}
+
+function setLoading(loading) {
+    searchButton.disabled = loading;
+    searchButton.textContent = loading ? "Поиск..." : "Найти";
+}
+
+/* WEATHER DATA */
+
+async function loadWeather(place, fromMap = false) {
+    const requestId = ++currentRequest;
+
+    try {
+        showMessage("Загружаем погоду...");
+
+        const latitude = Number(place.latitude);
+        const longitude = Number(place.longitude);
+
+        if (
+            !Number.isFinite(latitude) ||
+            !Number.isFinite(longitude) ||
+            latitude < -90 || latitude > 90 ||
+            longitude < -180 || longitude > 180
+        ) {
+            throw new Error("Некорректные координаты");
+        }
+
+        const url = new URL("https://api.open-meteo.com/v1/forecast");
+
+        url.search = new URLSearchParams({
+            latitude: latitude,
+            longitude: longitude,
+            current: [
+                "temperature_2m",
+                "relative_humidity_2m",
+                "apparent_temperature",
+                "is_day",
+                "precipitation",
+                "weather_code",
+                "wind_speed_10m",
+                "surface_pressure"
+            ].join(","),
+            hourly: [
+                "temperature_2m",
+                "precipitation_probability",
+                "weather_code"
+            ].join(","),
+            daily: [
+                "weather_code",
+                "temperature_2m_max",
+                "temperature_2m_min"
+            ].join(","),
+            forecast_days: "7",
+            timezone: "auto"
+        });
+
+        const response = await fetch(url);
+
+        if (!response.ok) {
+            throw new Error("Ошибка получения прогноза");
+        }
+
+        const data = await response.json();
+
+        if (requestId !== currentRequest) return;
+
+        const placeName = place.name || "Выбранная точка";
+        const country = place.country || "";
+
+        document.getElementById("location").textContent =
+            "📍 " + placeName + (country ? ", " + country : "");
+
+        renderWeather(data);
+
+        updateMapMarker(
+            latitude,
+            longitude,
+            showTemp(data.current.temperature_2m),
+            placeName
+        );
+
+        if (weatherMap) {
+            weatherMap.setView(
+                [latitude, longitude],
+                fromMap ? Math.max(weatherMap.getZoom(), 6) : 6,
+                { animate: true }
+            );
+        }
+
+        showMessage("");
+
+    } catch (error) {
+        console.error(error);
+        showMessage("Ошибка загрузки погоды. Попробуйте ещё раз.");
+    }
+}
+
+/* CURRENT WEATHER */
+
+function renderWeather(data) {
+    const c = data.current;
+    const weather = getWeather(c.weather_code);
+
+    document.getElementById("temperature").textContent =
+        showTemp(c.temperature_2m);
+
+    document.getElementById("description").textContent =
+        weather[0];
+
+    const icon = document.getElementById("weatherIcon");
+    const effects = document.getElementById("weatherEffects");
+    const code = c.weather_code;
+
+    icon.textContent = weather[1];
+
+    let animation = "cloud";
+
+    if (code <= 1) animation = "sun";
+    else if (code <= 3) animation = "cloud";
+    else if (
+        (code >= 51 && code <= 67) ||
+        (code >= 80 && code <= 82)
+    ) animation = "rain";
+    else if (
+        (code >= 71 && code <= 77) ||
+        (code >= 85 && code <= 86)
+    ) animation = "snow";
+    else if (code >= 95) animation = "storm";
+
+    icon.className = "weather-icon " + animation;
+    effects.className = "";
+
+    if (animation === "rain") {
+        effects.classList.add("rain");
+    }
+
+    if (animation === "snow") {
+        effects.classList.add("snow");
+    }
+
+    document.getElementById("feels").textContent =
+        "Ощущается как " + showTemp(c.apparent_temperature);
+
+    document.getElementById("humidity").textContent =
+        c.relative_humidity_2m + "%";
+
+    document.getElementById("wind").textContent =
+        Math.round(c.wind_speed_10m) + " км/ч";
+
+    document.getElementById("pressure").textContent =
+        Math.round(c.surface_pressure) + " гПа";
+
+    document.getElementById("precipitation").textContent =
+        c.precipitation + " мм";
+
+    renderHourly(data);
+    renderForecast(data);
+}
+
+/* HOURLY FORECAST */
+
+function renderHourly(data) {
+    const hourly = data.hourly;
+    const now = data.current.time;
+
+    let start = hourly.time.findIndex(t => t >= now);
+
+    if (start < 0) start = 0;
+
+    const container = document.getElementById("hourly");
+    container.replaceChildren();
+
+    for (
+        let i = start;
+        i < Math.min(start + 8, hourly.time.length);
+        i++
+    ) {
+        const weather = getWeather(hourly.weather_code[i]);
+        const time = hourly.time[i].slice(11, 16);
+
+        const card = document.createElement("div");
+        card.className = "card hour";
+
+        const timeElement = document.createElement("div");
+        timeElement.className = "hour-time";
+        timeElement.textContent = i === start ? "Сейчас" : time;
+
+        const iconElement = document.createElement("div");
+        iconElement.className = "hour-icon";
+        iconElement.textContent = weather[1];
+
+        const tempElement = document.createElement("div");
+        tempElement.className = "hour-temp";
+        tempElement.textContent = showTemp(hourly.temperature_2m[i]);
+
+        const rainElement = document.createElement("div");
+        rainElement.className = "hour-rain";
+        rainElement.textContent =
+            "💧 " + (hourly.precipitation_probability[i] ?? 0) + "%";
+
+        card.append(timeElement, iconElement, tempElement, rainElement);
+        container.appendChild(card);
+    }
+}
+
+/* SEVEN DAY FORECAST */
+
+function renderForecast(data) {
+    const daily = data.daily;
+    const container = document.getElementById("forecast");
+
+    container.replaceChildren();
+
+    for (let i = 0; i < daily.time.length; i++) {
+        const weather = getWeather(daily.weather_code[i]);
+        const day = i === 0 ? "Сегодня" : getDay(daily.time[i]);
+
+        const card = document.createElement("div");
+        card.className = "card day";
+
+        const name = document.createElement("div");
+        name.className = "day-name";
+        name.textContent = day;
+
+        const icon = document.createElement("div");
+        icon.className = "day-icon";
+        icon.textContent = weather[1];
+
+        const description = document.createElement("div");
+        description.className = "day-description";
+        description.textContent = weather[0];
+
+        const temp = document.createElement("div");
+        temp.className = "day-temp";
+
+        const max = document.createTextNode(
+            showTemp(daily.temperature_2m_max[i])
+        );
+
+        const min = document.createElement("span");
+        min.textContent = showTemp(daily.temperature_2m_min[i]);
+
+        temp.append(max, min);
+        card.append(name, icon, description, temp);
+
+        container.appendChild(card);
+    }
+}
+
+/* EVENTS */
+
+function showMessage(message) {
+    document.getElementById("message").textContent = message;
+}
+
+searchButton.addEventListener("click", searchWeather);
+
+cityInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+        searchWeather();
+    }
+});
+
+/* START */
+
+initializeMap();
+
+loadWeather({
+    name: "Москва",
+    country: "Россия",
+    latitude: 55.7558,
+    longitude: 37.6173
+});
+</script>
+
+</body>
+</html>
